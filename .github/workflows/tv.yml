@@ -24,7 +24,7 @@ jobs:
         uses: actions/configure-pages@v5
       - run: python doplnit.py
         env: {PAGES_URL: "${{ steps.pages.outputs.base_url }}"}
-      - run: cp index.html public/
+      - run: cp index.html admin.html stanice.json public/
       - uses: actions/upload-pages-artifact@v3
         with: {path: public}
       - uses: actions/deploy-pages@v4
