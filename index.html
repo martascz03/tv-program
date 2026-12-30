@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TV program CZ a SK</title>
+<style>
+:root{--bg:#eef1f6;--card:#fff;--ink:#14213d;--mut:#5d6880;--line:#d5dbe6;--hot:#c8102e;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1626;--card:#19233a;--ink:#eef1f8;--mut:#9aa6c0;--line:#2c3854;--hot:#ff5c73}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 "Segoe UI",system-ui,sans-serif}
+main{max-width:980px;margin:auto;padding:12px}
+h1{font-size:1.5rem;margin:8px 0}
+button,input,label.btn{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:8px 12px;cursor:pointer}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.strip{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px}
+.strip button{flex:none}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+#grid{display:grid;grid-template-columns:220px 1fr;gap:12px;margin-top:8px}
+#ch{display:flex;flex-direction:column;gap:4px;max-height:70vh;overflow:auto}
+#ch button{display:flex;align-items:center;gap:8px;text-align:left}
+#ch img,#ch i{width:44px;height:30px;object-fit:contain;flex:none;background:#fff;border-radius:3px;color:#14213d;font-style:normal;font-weight:700;text-align:center;line-height:30px}
+.p{display:grid;grid-template-columns:56px 1fr;gap:10px;padding:10px 4px;border-bottom:1px solid var(--line)}
+.p b{font-variant-numeric:tabular-nums}
+.p small{display:block;color:var(--mut)}
+.now{background:var(--card);box-shadow:inset 3px 0 var(--hot)}
+#msg{color:var(--mut)}
+@media(max-width:640px){#grid{grid-template-columns:1fr}#ch{flex-direction:row;max-height:none}#ch button{flex:none}}
+</style>
+</head>
+<body>
+<main>
+<h1>TV program</h1>
+<div class="row">
+<label class="btn">Nahrát XMLTV soubor<input id="file" type="file" accept=".xml,.gz" hidden></label>
+<button id="url">Načíst z adresy</button>
+<input id="q" type="search" placeholder="Hledat stanici" aria-label="Hledat stanici">
+</div>
+<p id="msg" role="status"></p>
+<div class="strip" id="days"></div>
+<div id="grid"><div id="ch" class="strip"></div><div id="list"></div></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let data={channels:{},progs:{}},sel=null,day=start(0);
+function start(o){const d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()+o);return +d}
+function next(t){const d=new Date(t);d.setDate(d.getDate()+1);return +d}
+const hm=t=>new Date(t).toLocaleTimeString('cs-CZ',{hour:'2-digit',minute:'2-digit'});
+function time(s){
+  const m=/^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)?\s*([+-]\d{4})?/.exec(s||'');
+  if(!m)return 0;
+  const [,y,M,d,h,i,sec='00',z]=m;
+  return Date.parse(`${y}-${M}-${d}T${h}:${i}:${sec}${z?z.slice(0,3)+':'+z.slice(3):''}`);
+}
+const db=new Promise((ok,no)=>{const r=indexedDB.open('tvprogram',1);r.onupgradeneeded=()=>r.result.createObjectStore('s');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+async function save(){try{(await db).transaction('s','readwrite').objectStore('s').put(data,'d')}catch(e){$('msg').textContent='Data se nepodařilo uložit, po zavření je nahrajte znovu.'}}
+async function restore(){try{const s=(await db).transaction("s").objectStore("s").get("d");await new Promise(ok=>{s.onsuccess=()=>{if(s.result)data=s.result;ok()};s.onerror=ok});render()}catch(e){}}
+
+async function load(blob){
+  $('msg').textContent='Načítám…';
+  try{
+    const head=new Uint8Array(await blob.slice(0,2).arrayBuffer());
+    if(head[0]===31&&head[1]===139)blob=await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).blob();
+    const x=new DOMParser().parseFromString(await blob.text(),'text/xml');
+    if(x.querySelector('parsererror')||!x.querySelector('programme'))throw new Error('v souboru není platný XMLTV program');
+    x.querySelectorAll('channel').forEach(c=>{
+      const id=c.getAttribute('id');
+      data.channels[id]={name:c.querySelector('display-name')?.textContent||id,icon:c.querySelector('icon')?.getAttribute('src')||data.channels[id]?.icon||''};
+    });
+    const add={};
+    x.querySelectorAll('programme').forEach(p=>{
+      const c=p.getAttribute('channel'),g=n=>p.querySelector(n)?.textContent||'';
+      data.channels[c]??={name:c,icon:''};
+      (add[c]??=[]).push({s:time(p.getAttribute('start')),e:time(p.getAttribute('stop')),t:g('title'),d:g('desc')});
+    });
+    const min=start(-7),max=start(15);
+    for(const c in add){
+      const a=add[c].sort((p,q)=>p.s-q.s),from=a[0].s,to=a[a.length-1].s;
+      const old=(data.progs[c]||[]).filter(p=>p.s<from||p.s>to);
+      data.progs[c]=old.concat(a).filter(p=>p.s>=min&&p.s<max).sort((p,q)=>p.s-q.s);
+    }
+    await save();$('msg').textContent='';render();
+  }catch(e){$('msg').textContent='Načtení selhalo: '+e.message}
+}
+function el(tag,text,cls){const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n}
+function render(){
+  $('days').replaceChildren();
+  for(let o=-7;o<=14;o++){
+    const t=start(o),b=el('button',o===0?'Dnes':new Date(t).toLocaleDateString('cs-CZ',{weekday:'short',day:'numeric',month:'numeric'}));
+    b.setAttribute('aria-pressed',t===day);
+    b.onclick=()=>{day=t;render()};
+    $('days').append(b);
+  }
+  $('days').querySelector('[aria-pressed=true]')?.scrollIntoView({inline:'center',block:'nearest'});
+  const q=$('q').value.toLowerCase();
+  const ids=Object.keys(data.channels).filter(i=>data.channels[i].name.toLowerCase().includes(q)).sort((a,b)=>data.channels[a].name.localeCompare(data.channels[b].name,'cs',{numeric:true}));
+  if(!ids.includes(sel))sel=ids[0];
+  $('ch').replaceChildren(...ids.map(i=>{
+    const c=data.channels[i],b=el('button'),ini=()=>el('i',c.name.slice(0,3));
+    let logo=ini();
+    if(c.icon){logo=el('img');logo.alt='';logo.loading='lazy';logo.onerror=()=>logo.replaceWith(ini());logo.src=c.icon}
+    b.append(logo,el('span',c.name));b.setAttribute('aria-pressed',i===sel);
+    b.onclick=()=>{sel=i;render()};
+    return b;
+  }));
+  const now=Date.now(),end=next(day);
+  const rows=(data.progs[sel]||[]).filter(p=>p.s<end&&(p.e||p.s+1)>day).map(p=>{
+    const r=el('div','',p.s<=now&&now<p.e?'p now':'p'),info=el('div',p.t);
+    if(p.d)info.append(el('small',p.d));
+    r.append(el('b',hm(p.s)),info);return r;
+  });
+  $('list').replaceChildren(...(rows.length?rows:[el('p',Object.keys(data.channels).length?'Pro tento den nejsou v nahraných datech žádné pořady.':'Zatím tu nic není. Nahrajte XMLTV soubor s programem.')]));
+}
+$('file').onchange=e=>{const f=e.target.files[0];if(f)load(f);e.target.value=''};
+$('url').onclick=async()=>{
+  const u=window.prompt('Adresa XMLTV souboru');
+  if(!u)return;
+  try{const r=await fetch(u);if(!r.ok)throw 0;await load(await r.blob())}
+  catch(e){$('msg').textContent='Adresu nelze načíst (server ji nepovoluje). Soubor stáhněte a nahrajte ručně.'}
+};
+$('q').oninput=render;
+restore().then(async()=>{try{const r=await fetch("guide.xml.gz",{cache:"no-cache"});if(r.ok)await load(await r.blob())}catch(e){}});
+render();
+</script>
+</body>
+</html>
