@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Admin – TV program</title>
+<style>:root{color-scheme:light dark}body{font:16px system-ui;max-width:800px;margin:auto;padding:12px}
+.r{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid #8886}
+img{width:56px;height:36px;object-fit:contain;background:#fff}input,button{font:inherit;padding:6px}</style></head>
+<body><h1>Admin: názvy a loga</h1>
+<p>Upravte stanice, stáhněte <b>stanice.json</b> a nahrajte ho na GitHub.</p>
+<button id="save" disabled>Stáhnout stanice.json</button> <input id="q" type="search" placeholder="Hledat stanici">
+<div id="list">Načítám…</div>
+<script>
+const $=id=>document.getElementById(id);
+let over={};
+function number(){[...$('list').children].forEach((r,k)=>r.querySelector('[type=number]').value=k+1)}
+function move(row,to){
+  const l=$('list');row.remove();l.insertBefore(row,l.children[Math.max(0,to)]||null);
+  over._order=[...l.children].map(r=>r.dataset.id);number();row.scrollIntoView({block:'nearest'});
+}
+const el=(t,p={})=>Object.assign(document.createElement(t),p);
+(async()=>{
+  try{const r=await fetch('stanice.json',{cache:'no-cache'});if(r.ok)over=await r.json();else if(r.status!==404)throw 0;
+    const g=await fetch('guide.xml.gz',{cache:'no-cache'});if(!g.ok)throw 0;
+    const text=await new Response(g.body.pipeThrough(new DecompressionStream('gzip'))).text();
+    const x=new DOMParser().parseFromString(text,'text/xml');
+    $('list').replaceChildren(...[...x.querySelectorAll('channel')].map(c=>{
+      const id=c.getAttribute('id'),name=c.querySelector('display-name')?.textContent||id,icon=c.querySelector('icon')?.getAttribute('src')||'';
+      const row=el('div',{className:'r'}),img=el('img',{alt:'',loading:'lazy'}),n=el('input',{value:over[id]?.name||name}),f=el('input',{type:'file',accept:'image/*'}),back=el('button',{textContent:'Původní'});
+      const show=()=>{const s=over[id]?.icon||icon;s?img.src=s:img.removeAttribute('src')};
+      const set=(k,v)=>{over[id]??={};v?over[id][k]=v:delete over[id][k];if(!Object.keys(over[id]).length)delete over[id];show()};
+      n.oninput=()=>set('name',n.value.trim()===name?'':n.value.trim());
+      f.onchange=()=>{const file=f.files[0];if(!file)return;if(file.size>100000)return alert('Logo může mít nejvýš 100 kB.');const r=new FileReader();r.onload=()=>set('icon',r.result);r.readAsDataURL(file)};
+      back.onclick=()=>{delete over[id];n.value=name;f.value='';show()};
+      row.dataset.id=id;
+      const pos=el('input',{type:'number',min:1,title:'Pořadí'}),up=el('button',{textContent:'↑',title:'Výš'}),down=el('button',{textContent:'↓',title:'Níž'});
+      pos.style.width='4.5em';
+      up.onclick=()=>move(row,[...$('list').children].indexOf(row)-1);
+      down.onclick=()=>move(row,[...$('list').children].indexOf(row)+1);
+      pos.onchange=()=>move(row,(+pos.value||1)-1);
+      row.append(pos,up,down,img,n,f,back);show();return row;
+    }));
+    const rank=r=>{const k=(over._order||[]).indexOf(r.dataset.id);return k<0?1e9:k};
+    $('list').append(...[...$('list').children].sort((a,b)=>rank(a)-rank(b)||a.querySelector('input:not([type])').value.localeCompare(b.querySelector('input:not([type])').value,'cs',{numeric:true})));
+    number();
+    $('save').disabled=false;
+  }catch(e){$('list').textContent='Načtení selhalo. Stránku otevírejte z webu, až bude program stažený, a zkuste ji obnovit.'}
+})();
+$('q').oninput=()=>{for(const r of $('list').children)r.hidden=!r.querySelector('input:not([type])').value.toLowerCase().includes($('q').value.toLowerCase())};
+$('save').onclick=()=>{const a=el('a',{href:URL.createObjectURL(new Blob([JSON.stringify(over)],{type:'application/json'})),download:'stanice.json'});a.click()};
+</script></body></html>

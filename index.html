@@ -25,6 +25,15 @@ button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 .now{background:var(--card);box-shadow:inset 3px 0 var(--hot)}
 #msg{color:var(--mut)}
 @media(max-width:640px){#grid{grid-template-columns:1fr}#ch{flex-direction:row;max-height:none}#ch button{flex:none}}
+#tl{overflow:auto;max-height:75vh;border:1px solid var(--line);margin-top:8px}
+.tr{display:flex;height:64px;width:7330px;border-bottom:1px solid var(--line)}
+.tr>strong{position:sticky;left:0;z-index:2;width:130px;flex:none;background:var(--card);display:flex;align-items:center;gap:6px;font-size:.8rem;overflow:hidden}
+.tr>strong img{width:40px;height:30px;object-fit:contain;background:#fff;flex:none}
+.tr>div{position:relative;width:7200px}
+.ev{position:absolute;top:0;bottom:0;box-sizing:border-box;overflow:hidden;white-space:nowrap;padding:10px 8px;border-right:1px solid var(--line);font-size:.85rem}
+.ev b{display:block;overflow:hidden;text-overflow:ellipsis}
+.on{outline:1px solid #8a6d00;outline-offset:-1px}
+.hours{height:28px}.hours span{position:absolute;top:4px;font-size:.8rem;color:var(--mut)}
 </style>
 </head>
 <body>
@@ -34,10 +43,12 @@ button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 <label class="btn">Nahrát XMLTV soubor<input id="file" type="file" accept=".xml,.gz" hidden></label>
 <button id="url">Načíst z adresy</button>
 <button id="all"></button>
+<button id="view">Časová osa</button>
 <input id="q" type="search" placeholder="Hledat stanici" aria-label="Hledat stanici">
 </div>
 <p id="msg" role="status"></p>
 <div class="strip" id="days"></div>
+<div id="tl" hidden></div>
 <div id="grid"><div id="ch" class="strip"></div><div id="list"></div></div>
 </main>
 <script>
@@ -86,6 +97,31 @@ function el(tag,text,cls){const n=document.createElement(tag);if(text)n.textCont
 let fav=new Set(),showAll=false;
 try{fav=new Set(JSON.parse(localStorage.getItem('tvfav'))||[])}catch(e){}
 function toggle(i){fav.has(i)?fav.delete(i):fav.add(i);try{localStorage.setItem('tvfav',JSON.stringify([...fav]))}catch(e){}render()}
+let over={},timeline=false;
+const nm=i=>over[i]?.name||data.channels[i].name,ic=i=>over[i]?.icon||data.channels[i].icon;
+function shade(n,p){const now=Date.now();if(p.s<=now&&now<p.e){const x=(now-p.s)/(p.e-p.s)*100;n.classList.add('on');n.style.background=`linear-gradient(90deg,rgba(214,170,0,.45) ${x}%,rgba(214,170,0,.13) ${x}%)`}}
+function drawTimeline(ids){
+  const box=$('tl'),x=box.scrollLeft,y=box.scrollTop,same=box.dataset.day==day,end=next(day),px=t=>(t-day)/60000*5;
+  const line=(head,cls)=>{const r=el('div','',cls),s=el('strong'),t=el('div');s.append(...head);r.append(s,t);return [r,t]};
+  const [top,hours]=line([],'tr hours');
+  for(let k=0;k<24;k++){const s=el('span',k+':00');s.style.left=k*300+4+'px';hours.append(s)}
+  box.replaceChildren(top,...ids.map(i=>{
+    const img=el('img');img.alt='';img.loading='lazy';img.onerror=()=>img.remove();
+    if(ic(i))img.src=ic(i);
+    const [r,t]=line([...(ic(i)?[img]:[]),el('span',nm(i))],'tr');
+    for(const p of data.progs[i]||[]){
+      const stop=p.e||p.s+1800000;
+      if(p.s>=end||stop<=day)continue;
+      const n=el('div','','ev'),a=Math.max(px(p.s),0);
+      n.style.left=a+'px';n.style.width=Math.min(px(stop),7200)-a+'px';n.title=p.t+'\n'+p.d;
+      n.append(el('b',p.t),el('span',hm(p.s)));shade(n,p);t.append(n);
+    }
+    return r;
+  }));
+  box.dataset.day=day;
+  box.scrollLeft=same?x:day===start(0)?Math.max(px(Date.now())-200,0):5400;box.scrollTop=y;
+}
+const rank=i=>{const k=(over._order||[]).indexOf(i);return k<0?1e9:k};
 function render(){
   $('days').replaceChildren();
   for(let o=-7;o<=14;o++){
@@ -94,12 +130,12 @@ function render(){
     b.onclick=()=>{day=t;render()};
     $('days').append(b);
   }
-  $('days').querySelector('[aria-pressed=true]')?.scrollIntoView({inline:'center',block:'nearest'});
+  const on=$('days').querySelector('[aria-pressed=true]');if(on)$('days').scrollLeft=on.offsetLeft-$('days').offsetLeft-$('days').clientWidth/2;
   const q=$('q').value.toLowerCase();
-  const ids=Object.keys(data.channels).filter(i=>data.channels[i].name.toLowerCase().includes(q)&&(q||showAll||!fav.size||fav.has(i))).sort((a,b)=>data.channels[a].name.localeCompare(data.channels[b].name,'cs',{numeric:true}));
+  const ids=Object.keys(data.channels).filter(i=>nm(i).toLowerCase().includes(q)&&(q||showAll||!fav.size||fav.has(i))).sort((a,b)=>rank(a)-rank(b)||nm(a).localeCompare(nm(b),'cs',{numeric:true}));
   if(!ids.includes(sel))sel=ids[0];
   $('ch').replaceChildren(...ids.map(i=>{
-    const c=data.channels[i],b=el('button'),ini=()=>el('i',c.name.slice(0,3));
+    const c={name:nm(i),icon:ic(i)},b=el('button'),ini=()=>el('i',c.name.slice(0,3));
     let logo=ini();
     if(c.icon){logo=el('img');logo.alt='';logo.loading='lazy';logo.onerror=()=>logo.replaceWith(ini());logo.src=c.icon}
     b.append(logo,el('span',(fav.has(i)?'★ ':'')+c.name));b.setAttribute('aria-pressed',i===sel);
@@ -110,8 +146,11 @@ function render(){
   const rows=(data.progs[sel]||[]).filter(p=>p.s<end&&(p.e||p.s+1)>day).map(p=>{
     const r=el('div','',p.s<=now&&now<p.e?'p now':'p'),info=el('div',p.t);
     if(p.d)info.append(el('small',p.d));
-    r.append(el('b',hm(p.s)),info);return r;
+    r.append(el('b',hm(p.s)),info);shade(r,p);return r;
   });
+  $('tl').hidden=!timeline;$('grid').hidden=timeline;
+  $('view').textContent=timeline?'Seznam':'Časová osa';
+  if(timeline)drawTimeline(ids);
   $('all').textContent=showAll?'Jen oblíbené':'Všechny stanice';
   $('all').hidden=!fav.size;
   const star=el('button',fav.has(sel)?'★ Odebrat z oblíbených':'☆ Přidat do oblíbených');
@@ -126,6 +165,9 @@ $('url').onclick=async()=>{
   catch(e){$('msg').textContent='Adresu nelze načíst (server ji nepovoluje). Soubor stáhněte a nahrajte ručně.'}
 };
 $('q').oninput=render;
+$('view').onclick=()=>{timeline=!timeline;render()};
+setInterval(render,60000);
+fetch('stanice.json',{cache:'no-cache'}).then(r=>r.json()).then(j=>{over=j;render()}).catch(()=>{});
 $('all').onclick=()=>{showAll=!showAll;render()};
 restore().then(async()=>{try{const r=await fetch("guide.xml.gz",{cache:"no-cache"});if(r.ok)await load(await r.blob())}catch(e){}});
 render();
