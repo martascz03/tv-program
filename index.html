@@ -33,6 +33,7 @@ button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 <div class="row">
 <label class="btn">Nahrát XMLTV soubor<input id="file" type="file" accept=".xml,.gz" hidden></label>
 <button id="url">Načíst z adresy</button>
+<button id="all"></button>
 <input id="q" type="search" placeholder="Hledat stanici" aria-label="Hledat stanici">
 </div>
 <p id="msg" role="status"></p>
@@ -82,6 +83,9 @@ async function load(blob){
   }catch(e){$('msg').textContent='Načtení selhalo: '+e.message}
 }
 function el(tag,text,cls){const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n}
+let fav=new Set(),showAll=false;
+try{fav=new Set(JSON.parse(localStorage.getItem('tvfav'))||[])}catch(e){}
+function toggle(i){fav.has(i)?fav.delete(i):fav.add(i);try{localStorage.setItem('tvfav',JSON.stringify([...fav]))}catch(e){}render()}
 function render(){
   $('days').replaceChildren();
   for(let o=-7;o<=14;o++){
@@ -92,13 +96,13 @@ function render(){
   }
   $('days').querySelector('[aria-pressed=true]')?.scrollIntoView({inline:'center',block:'nearest'});
   const q=$('q').value.toLowerCase();
-  const ids=Object.keys(data.channels).filter(i=>data.channels[i].name.toLowerCase().includes(q)).sort((a,b)=>data.channels[a].name.localeCompare(data.channels[b].name,'cs',{numeric:true}));
+  const ids=Object.keys(data.channels).filter(i=>data.channels[i].name.toLowerCase().includes(q)&&(q||showAll||!fav.size||fav.has(i))).sort((a,b)=>data.channels[a].name.localeCompare(data.channels[b].name,'cs',{numeric:true}));
   if(!ids.includes(sel))sel=ids[0];
   $('ch').replaceChildren(...ids.map(i=>{
     const c=data.channels[i],b=el('button'),ini=()=>el('i',c.name.slice(0,3));
     let logo=ini();
     if(c.icon){logo=el('img');logo.alt='';logo.loading='lazy';logo.onerror=()=>logo.replaceWith(ini());logo.src=c.icon}
-    b.append(logo,el('span',c.name));b.setAttribute('aria-pressed',i===sel);
+    b.append(logo,el('span',(fav.has(i)?'★ ':'')+c.name));b.setAttribute('aria-pressed',i===sel);
     b.onclick=()=>{sel=i;render()};
     return b;
   }));
@@ -108,7 +112,11 @@ function render(){
     if(p.d)info.append(el('small',p.d));
     r.append(el('b',hm(p.s)),info);return r;
   });
-  $('list').replaceChildren(...(rows.length?rows:[el('p',Object.keys(data.channels).length?'Pro tento den nejsou v nahraných datech žádné pořady.':'Zatím tu nic není. Nahrajte XMLTV soubor s programem.')]));
+  $('all').textContent=showAll?'Jen oblíbené':'Všechny stanice';
+  $('all').hidden=!fav.size;
+  const star=el('button',fav.has(sel)?'★ Odebrat z oblíbených':'☆ Přidat do oblíbených');
+  star.onclick=()=>{if(!fav.has(sel))showAll=true;toggle(sel)};
+  $('list').replaceChildren(...(sel?[star]:[]),...(rows.length?rows:[el('p',Object.keys(data.channels).length?'Pro tento den nejsou v nahraných datech žádné pořady.':'Zatím tu nic není. Nahrajte XMLTV soubor s programem.')]));
 }
 $('file').onchange=e=>{const f=e.target.files[0];if(f)load(f);e.target.value=''};
 $('url').onclick=async()=>{
@@ -118,6 +126,7 @@ $('url').onclick=async()=>{
   catch(e){$('msg').textContent='Adresu nelze načíst (server ji nepovoluje). Soubor stáhněte a nahrajte ručně.'}
 };
 $('q').oninput=render;
+$('all').onclick=()=>{showAll=!showAll;render()};
 restore().then(async()=>{try{const r=await fetch("guide.xml.gz",{cache:"no-cache"});if(r.ok)await load(await r.blob())}catch(e){}});
 render();
 </script>
